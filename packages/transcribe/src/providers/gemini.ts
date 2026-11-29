@@ -17,6 +17,11 @@ const PROMPT =
   "Times are seconds from the start of this audio. Make one segment per sentence or per pause, at most 15 seconds each, in order. " +
   'If there is no speech, answer {"segments": []}.';
 
+  /** The prompt, with the spoken language named when the user set one. Unset leaves it exactly as it was. */
+function promptFor(language?: string): string {
+  return language ? `${PROMPT} The speech is in the language with ISO 639-1 code "${language}"; transcribe it in that language.` : PROMPT;
+}
+
 const RESPONSE_SCHEMA = {
   type: "OBJECT",
   properties: {
@@ -67,7 +72,7 @@ function parseReply(text: string): unknown {
 
 export async function transcribeGemini(
   input: AudioInput,
-  config: { apiKey: string; model?: string; baseUrl?: string },
+  config: { apiKey: string; model?: string; baseUrl?: string; language?: string },
   limits: { maxSec?: number; targetSec?: number } = {},
 ): Promise<EngineOutput> {
   const provider = "gemini";
@@ -76,12 +81,13 @@ export async function transcribeGemini(
   // Inline requests are capped at 20 MB; 5 minutes of WAV is about 13 MB once base64 encoded.
   const maxSec = limits.maxSec ?? 300;
   const targetSec = limits.targetSec ?? 240;
+  const prompt = promptFor(config.language);
   const { segments, language, gaps } = await runInPieces(input, { maxSec, targetSec }, async (wav, durSec) => {
     const body = {
       contents: [
         {
           role: "user",
-          parts: [{ inline_data: { mime_type: "audio/wav", data: wav.toString("base64") } }, { text: PROMPT }],
+          parts: [{ inline_data: { mime_type: "audio/wav", data: wav.toString("base64") } }, { text: prompt }],
         },
       ],
       generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
@@ -113,5 +119,5 @@ export async function transcribeGemini(
         }),
     };
   });
-  return { segments, language, engine: `gemini:${model}`, gaps };
+  return { segments, language: language ?? config.language, engine: `gemini:${model}`, gaps };
 }

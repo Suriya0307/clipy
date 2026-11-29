@@ -587,6 +587,18 @@ describe("gemini", () => {
     expect(body.generationConfig.responseSchema.required).toEqual(["segments"]);
   });
 
+    it("adds the language to the prompt when one is set, and leaves the prompt alone otherwise", async () => {
+    server = await fakeServer((_req, res) => json(res, reply({ language: "ta", segments: [{ start: 0, end: 1, text: "Vanakkam." }] })));
+    await transcribeGemini(await audioInput(1), { apiKey: KEY, baseUrl: server.url, language: "ta" });
+    await transcribeGemini(await audioInput(1), { apiKey: KEY, baseUrl: server.url });
+    const [withLanguage, without] = server.requests.map((r) => JSON.parse(r.body.toString()).contents[0].parts[1].text as string);
+    expect(withLanguage).toContain('"ta"');
+    expect(without).not.toContain('"ta"');
+    // The unset prompt is untouched, and the language only adds to the end of it.
+    expect(withLanguage.startsWith(without)).toBe(true);
+    expect(withLanguage.length).toBeGreaterThan(without.length);
+  });
+
   it("chunks long audio, offsets each piece and clamps times to the piece", async () => {
     let n = 0;
     server = await fakeServer((_req, res) => {
