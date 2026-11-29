@@ -35,13 +35,16 @@ export interface StoredModel {
 /**
  * Transcription as saved in the file. `openai` and `groq` are shorthands for
  * their OpenAI-compatible endpoints and default models.
+ *
+ * `language` is the spoken language as an ISO 639-1 code (for example `en`).
+ * When it is absent the engine guesses the language, as it always has.
  */
 export type StoredTranscription =
   | { kind: "none" }
-  | { kind: "local"; model?: LocalTranscriptionModel }
-  | { kind: "openai" | "groq"; apiKey: string; model?: string }
-  | { kind: "openai-compatible"; baseUrl: string; apiKey?: string; model: string }
-  | { kind: (typeof KEYED_TRANSCRIPTION_KINDS)[number]; apiKey: string; model?: string };
+  | { kind: "local"; model?: LocalTranscriptionModel; language?: string }
+  | { kind: "openai" | "groq"; apiKey: string; model?: string; language?: string }
+  | { kind: "openai-compatible"; baseUrl: string; apiKey?: string; model: string; language?: string }
+  | { kind: (typeof KEYED_TRANSCRIPTION_KINDS)[number]; apiKey: string; model?: string; language?: string };
 
 /**
  * The settings file (`config.json`, mode 0600). Every field is optional; a
@@ -51,14 +54,15 @@ export type StoredTranscription =
  * {
  *   "version": 1,
  *   "model": { "preset": "openrouter", "apiKey": "sk-or-..." },
- *   "transcription": { "kind": "local", "model": "english-fast" }
+ *   "transcription": { "kind": "local", "model": "multilingual", "language": "ta" }
  * }
  * ```
  *
  * - `model`: the provider that reads the transcript for spoken cues. Absent or
  *   null means rules only, and nothing leaves the machine.
  * - `transcription`: how recordings are transcribed. Defaults to the local
- *   "English, fast" model.
+ *   "English, fast" model. `language` is optional; leave it out to let the
+ *   engine detect the spoken language.
  *
  * Unknown top-level keys are kept, so a newer version's settings survive a
  * save from an older one. Inside `model` and `transcription` unknown keys are
@@ -84,6 +88,14 @@ export function isHttpUrl(value: string): boolean {
 const nonEmpty = z.string().trim().min(1, "must not be empty");
 const httpUrl = z.string().trim().refine(isHttpUrl, HTTP_URL_MESSAGE);
 
+const LANGUAGE_CODE_MESSAGE = "must be a two-letter ISO 639-1 language code such as en, ta or hi";
+
+/**
+ * A spoken-language code: two letters, saved lower-case. It checks the shape
+ * only, so a pair such as `zz` passes. Shared with the env var in index.ts.
+ */
+export const languageCode = z.string().trim().toLowerCase().regex(/^[a-z]{2}$/, LANGUAGE_CODE_MESSAGE);
+
 const storedModelSchema = z.strictObject({
   preset: z.enum(MODEL_PRESETS),
   apiKey: nonEmpty.optional(),
@@ -93,10 +105,30 @@ const storedModelSchema = z.strictObject({
 
 const storedTranscriptionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("none") }),
-  z.strictObject({ kind: z.literal("local"), model: z.enum(LOCAL_TRANSCRIPTION_MODELS).optional() }),
-  z.strictObject({ kind: z.enum(["openai", "groq"]), apiKey: nonEmpty, model: nonEmpty.optional() }),
-  z.strictObject({ kind: z.literal("openai-compatible"), baseUrl: httpUrl, apiKey: nonEmpty.optional(), model: nonEmpty }),
-  z.strictObject({ kind: z.enum(KEYED_TRANSCRIPTION_KINDS), apiKey: nonEmpty, model: nonEmpty.optional() }),
+  z.strictObject({
+    kind: z.literal("local"),
+    model: z.enum(LOCAL_TRANSCRIPTION_MODELS).optional(),
+    language: languageCode.optional(),
+  }),
+  z.strictObject({
+    kind: z.enum(["openai", "groq"]),
+    apiKey: nonEmpty,
+    model: nonEmpty.optional(),
+    language: languageCode.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal("openai-compatible"),
+    baseUrl: httpUrl,
+    apiKey: nonEmpty.optional(),
+    model: nonEmpty,
+    language: languageCode.optional(),
+  }),
+  z.strictObject({
+    kind: z.enum(KEYED_TRANSCRIPTION_KINDS),
+    apiKey: nonEmpty,
+    model: nonEmpty.optional(),
+    language: languageCode.optional(),
+  }),
 ]);
 
 export const storedConfigSchema = z.looseObject({
