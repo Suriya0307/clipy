@@ -526,6 +526,18 @@ describe("elevenlabs", () => {
     expect((form.get("file") as File).size).toBe(44 + 6 * 32000);
   });
 
+    it("sends language_code when a language is set, and none otherwise", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, { text: "vanakkam", words: [{ text: "vanakkam", start: 0, end: 1, type: "word" }] }),
+    );
+    const withLanguage = await transcribeElevenLabs(await audioInput(2), { apiKey: KEY, baseUrl: server.url, language: "ta" });
+    await transcribeElevenLabs(await audioInput(2), { apiKey: KEY, baseUrl: server.url });
+    const [first, second] = server.requests;
+    expect((await formData(first)).get("language_code")).toBe("ta");
+    expect((await formData(second)).get("language_code")).toBeNull();
+    expect(withLanguage.language).toBe("ta");
+  });
+
   it("reports HTTP errors safely", async () => {
     server = await fakeServer((_req, res) => json(res, { detail: SECRET_TEXT }, 422));
     await expectSafeError(transcribeElevenLabs(await audioInput(1), { apiKey: KEY, baseUrl: server.url }), "elevenlabs", 422);
