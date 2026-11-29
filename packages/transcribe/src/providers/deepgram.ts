@@ -32,7 +32,7 @@ const Answer = z.object({
 
 export async function transcribeDeepgram(
   input: AudioInput,
-  config: { apiKey: string; model?: string; baseUrl?: string; diarize?: boolean },
+  config: { apiKey: string; model?: string; baseUrl?: string; diarize?: boolean; language?: string },
 ): Promise<EngineOutput> {
   const provider = "deepgram";
   const model = config.model || DEEPGRAM_DEFAULT_MODEL;
@@ -41,7 +41,8 @@ export async function transcribeDeepgram(
     smart_format: "true",
     punctuate: "true",
     utterances: "true",
-    detect_language: "true",
+    // A language the user set replaces detection; unset keeps detecting, as before.
+    ...(config.language ? { language: config.language } : { detect_language: "true" }),
   });
   if (config.diarize) params.set("diarize", "true");
   const url = `${joinUrl(config.baseUrl || DEEPGRAM_BASE_URL, "v1/listen")}?${params}`;
@@ -70,7 +71,8 @@ export async function transcribeDeepgram(
   input.onProgress?.(1);
   return {
     segments: toTimeline(segments, input.info.durationSec),
-    language: channel?.detected_language,
+    // With a language set, Deepgram does not detect one, so report the one that was asked for.
+    language: channel?.detected_language ?? config.language,
     engine: `deepgram:${model}`,
     gaps: [],
   };
