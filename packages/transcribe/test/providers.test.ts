@@ -74,6 +74,17 @@ describe("openai-compatible", () => {
     expect(file.size).toBe(44 + 3 * 32000);
   });
 
+    it("sends the language form field when a language is set, and none otherwise", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, { text: "vanakkam", segments: [{ start: 0, end: 1, text: " vanakkam" }] }),
+    );
+    await transcribeOpenAICompatible(await audioInput(2), { baseUrl: server.url, apiKey: KEY, model: "m", language: "ta" });
+    await transcribeOpenAICompatible(await audioInput(2), { baseUrl: server.url, apiKey: KEY, model: "m" });
+    const [withLanguage, without] = server.requests;
+    expect((await formData(withLanguage)).get("language")).toBe("ta");
+    expect((await formData(without)).get("language")).toBeNull();
+  });
+
   it("splits audio over the upload limit at silences and offsets each piece", async () => {
     const seen: number[] = [];
     server = await fakeServer(async (req, res) => {
@@ -193,6 +204,16 @@ describe("deepgram", () => {
     expect(url.searchParams.has("language")).toBe(false);
   }); 
 
+    it.runIf(hasFfmpeg)("passes the language through transcribe() to Deepgram", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, { results: { utterances: [{ start: 0, end: 1, transcript: "ok" }] } }),
+    );
+    const media = join(tempDir(), "tone.m4a");
+    execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=2", "-c:a", "aac", media]);
+    await transcribe(media, { kind: "deepgram", apiKey: KEY, baseUrl: server.url, language: "ta" });
+    expect(new URL(server.requests[0].url, "http://x").searchParams.get("language")).toBe("ta");
+  });
+  
   it("sends diarize=true and attaches speaker labels on utterances and word fallbacks", async () => {
     server = await fakeServer((_req, res) =>
       json(res, {
