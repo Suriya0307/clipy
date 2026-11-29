@@ -202,7 +202,7 @@ describe("deepgram", () => {
     const url = new URL(server.requests[0].url, "http://x");
     expect(url.searchParams.get("detect_language")).toBe("true");
     expect(url.searchParams.has("language")).toBe(false);
-  }); 
+  });
 
     it.runIf(hasFfmpeg)("passes the language through transcribe() to Deepgram", async () => {
     server = await fakeServer((_req, res) =>
@@ -213,7 +213,7 @@ describe("deepgram", () => {
     await transcribe(media, { kind: "deepgram", apiKey: KEY, baseUrl: server.url, language: "ta" });
     expect(new URL(server.requests[0].url, "http://x").searchParams.get("language")).toBe("ta");
   });
-  
+
   it("sends diarize=true and attaches speaker labels on utterances and word fallbacks", async () => {
     server = await fakeServer((_req, res) =>
       json(res, {
