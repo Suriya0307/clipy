@@ -16,12 +16,14 @@
  * | `CLIPY_TRANSCRIBE_API_KEY` | `transcription.apiKey` |
  * | `CLIPY_TRANSCRIBE_MODEL` | `transcription.model` |
  * | `CLIPY_TRANSCRIBE_BASE_URL` | `transcription.baseUrl` (OpenAI-compatible only) |
+ * | `CLIPY_TRANSCRIBE_LANGUAGE` | `transcription.language` (ISO 639-1, for example en, ta, hi) |
  * | `CLIPY_LOCAL_CONFIG` | the file's path |
  *
  * A key saved in the file is only ever sent to the endpoint it was saved for.
  * When an env var switches to another provider, the saved key and model are
  * dropped; when it only moves the base URL, the saved key is dropped and the
- * model name is kept.
+ * model name is kept. The saved language is kept in both cases, because it
+ * describes the speaker, not the provider.
  *
  * Nothing here prints or logs, and error messages never contain a key.
  * Telemetry is always off in this edition.
@@ -36,6 +38,7 @@ import { DEFAULT_MODELS, presetProvider, TRANSCRIPTION_PRESETS } from "./presets
 import {
   describeIssues,
   KEYED_TRANSCRIPTION_KINDS,
+  languageCode,
   LOCAL_TRANSCRIPTION_MODELS,
   MODEL_PRESETS,
   storedConfigSchema,
@@ -64,13 +67,17 @@ export {
 } from "./schema.js";
 export type { ModelProvider } from "@clipy/moments";
 
-/** How recordings are transcribed, resolved and ready to use. */
+/**
+ * How recordings are transcribed, resolved and ready to use. `language` is the
+ * spoken language (ISO 639-1); it is left out when the user did not set one,
+ * and the engine then detects the language itself.
+ */
 export type TranscriptionConfig =
   | { kind: "none" }
-  | { kind: "local"; model: LocalTranscriptionModel }
+  | { kind: "local"; model: LocalTranscriptionModel; language?: string }
   /** OpenAI, Groq or another OpenAI-compatible `/audio/transcriptions` endpoint. apiKey is "" when the server needs none. */
-  | { kind: "openai-compatible"; baseUrl: string; apiKey: string; model: string }
-  | { kind: (typeof KEYED_TRANSCRIPTION_KINDS)[number]; apiKey: string; model?: string };
+  | { kind: "openai-compatible"; baseUrl: string; apiKey: string; model: string; language?: string }
+  | { kind: (typeof KEYED_TRANSCRIPTION_KINDS)[number]; apiKey: string; model?: string; language?: string };
 
 export interface LocalConfig {
   /** null: rules only, nothing leaves the machine. */
@@ -155,6 +162,20 @@ function oneOf<T extends string>(values: readonly T[], value: string, envName: s
   throw new ConfigError(`${envName} must be one of ${values.join(", ")}.`);
 }
 
+/** The spoken language from CLIPY_TRANSCRIBE_LANGUAGE, trimmed and lower-cased, or a ConfigError. */
+function languageFromEnv(value: string): string {
+  const parsed = languageCode.safeParse(value);
+  if (!parsed.success) {
+    throw new ConfigError("CLIPY_TRANSCRIBE_LANGUAGE must be a two-letter ISO 639-1 language code such as en, ta or hi.");
+  }
+  return parsed.data;
+}
+
+/** `{ language }` when one is set, else nothing, so an unset language leaves a result exactly as it was. */
+function withLanguage(language: string | undefined): { language?: string } {
+  return language ? { language } : {};
+}
+
 function withPath(error: unknown, path: string): never {
   if (error instanceof ConfigError) throw new ConfigError(`${error.message} (config file: ${path})`);
   throw error;
@@ -235,18 +256,20 @@ function mergeTranscription(stored: StoredTranscription | undefined, env: NodeJS
   const envKey = envValue(env, "CLIPY_TRANSCRIBE_API_KEY");
   const envModel = envValue(env, "CLIPY_TRANSCRIBE_MODEL");
   const envBase = envValue(env, "CLIPY_TRANSCRIBE_BASE_URL");
+  const envLanguage = envValue(env, "CLIPY_TRANSCRIBE_LANGUAGE");
 
   const notes: string[] = [];
   let kindSource: ConfigSource = stored ? "file" : "default";
   let modelSource: ConfigSource = stored && "model" in stored && stored.model ? "file" : "default";
-  type Draft = { kind: StoredTranscriptionKind; apiKey?: string; model?: string; baseUrl?: string };
+  type Draft = { kind: StoredTranscriptionKind; apiKey?: string; model?: string; baseUrl?: string; language?: string };
   let draft: Draft = { ...(stored ?? DEFAULT_TRANSCRIPTION) };
   if (envKind) {
     const kind = oneOf(TRANSCRIPTION_KINDS, envKind, "CLIPY_TRANSCRIBE");
     if (kind !== draft.kind) {
       if (draft.apiKey) notes.push("saved transcription key not used: CLIPY_TRANSCRIBE switched provider");
       if (modelSource === "file") notes.push("saved transcription model not used: CLIPY_TRANSCRIBE switched provider");
-      draft = { kind };
+      // The spoken language does not depend on the provider, so it stays.
+      draft = { kind, language: draft.language };
       modelSource = "default";
     }
     kindSource = "env:CLIPY_TRANSCRIBE";
@@ -264,14 +287,15 @@ function mergeTranscription(stored: StoredTranscription | undefined, env: NodeJS
     }
     const model = draft.model ?? defaultTranscriptionModel(draft.kind);
     draft = sameEndpoint
-      ? { kind: "openai-compatible", baseUrl: envBase, apiKey: draft.apiKey, model }
-      : { kind: "openai-compatible", baseUrl: envBase, model: draft.model };
+      ? { kind: "openai-compatible", baseUrl: envBase, apiKey: draft.apiKey, model, language: draft.language }
+      : { kind: "openai-compatible", baseUrl: envBase, model: draft.model, language: draft.language };
   }
   if (envKey) draft.apiKey = envKey;
   if (envModel) {
     draft.model = envModel;
     modelSource = "env:CLIPY_TRANSCRIBE_MODEL";
   }
+  if (envLanguage) draft.language = languageFromEnv(envLanguage);
 
   const usesKey = draft.kind !== "none" && draft.kind !== "local";
   const usesModel = draft.kind !== "none" && (draft.model || draft.kind === "local" || defaultTranscriptionModel(draft.kind));
@@ -310,6 +334,7 @@ function resolveTranscription(stored: StoredTranscription | undefined, env: Node
           );
         }
       }
+      // Nothing is transcribed, so a language has nothing to apply to and is ignored.
       return { kind: "none" };
     case "local": {
       if (envKey) {
@@ -323,13 +348,25 @@ function resolveTranscription(stored: StoredTranscription | undefined, env: Node
           `The local transcription model must be one of ${LOCAL_TRANSCRIPTION_MODELS.join(", ")} (CLIPY_TRANSCRIBE_MODEL or "transcription.model", config file: ${path}). To use a hosted model, set CLIPY_TRANSCRIBE to a hosted provider.`,
         );
       }
-      return { kind: "local", model: model as LocalTranscriptionModel };
+      // "english-fast" only recognises English. Refuse another language now, before a recording is processed.
+      if (model === "english-fast" && draft.language && draft.language !== "en") {
+        throw new ConfigError(
+          `The "english-fast" transcription model only recognises English, but the language is set to "${draft.language}" (CLIPY_TRANSCRIBE_LANGUAGE or "transcription.language", config file: ${path}). Use the multilingual model with CLIPY_TRANSCRIBE_MODEL=multilingual or "transcription.model": "multilingual", or remove the language.`,
+        );
+      }
+      return { kind: "local", model: model as LocalTranscriptionModel, ...withLanguage(draft.language) };
     }
     case "openai":
     case "groq": {
       if (!draft.apiKey) throw needKey(draft.kind === "openai" ? "OpenAI" : "Groq");
       const preset = TRANSCRIPTION_PRESETS[draft.kind];
-      return { kind: "openai-compatible", baseUrl: preset.baseUrl, apiKey: draft.apiKey, model: draft.model ?? preset.model };
+      return {
+        kind: "openai-compatible",
+        baseUrl: preset.baseUrl,
+        apiKey: draft.apiKey,
+        model: draft.model ?? preset.model,
+        ...withLanguage(draft.language),
+      };
     }
     case "openai-compatible": {
       if (!draft.baseUrl) {
@@ -342,13 +379,19 @@ function resolveTranscription(stored: StoredTranscription | undefined, env: Node
           `OpenAI-compatible transcription needs a model name. Set CLIPY_TRANSCRIBE_MODEL or "transcription.model" (config file: ${path}).`,
         );
       }
-      return { kind: "openai-compatible", baseUrl: draft.baseUrl, apiKey: draft.apiKey ?? "", model: draft.model };
+      return {
+        kind: "openai-compatible",
+        baseUrl: draft.baseUrl,
+        apiKey: draft.apiKey ?? "",
+        model: draft.model,
+        ...withLanguage(draft.language),
+      };
     }
     default: {
       if (!draft.apiKey) throw needKey(draft.kind);
       return draft.model
-        ? { kind: draft.kind, apiKey: draft.apiKey, model: draft.model }
-        : { kind: draft.kind, apiKey: draft.apiKey };
+        ? { kind: draft.kind, apiKey: draft.apiKey, model: draft.model, ...withLanguage(draft.language) }
+        : { kind: draft.kind, apiKey: draft.apiKey, ...withLanguage(draft.language) };
     }
   }
 }
