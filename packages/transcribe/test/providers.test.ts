@@ -171,6 +171,28 @@ describe("deepgram", () => {
     expect(req.body.length).toBe(44 + 3 * 32000);
   });
 
+    it("sends language instead of detect_language when a language is set", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, { results: { utterances: [{ start: 0, end: 1, transcript: "Vanakkam." }] } }),
+    );
+    const r = await transcribeDeepgram(await audioInput(1), { apiKey: KEY, baseUrl: server.url, language: "ta" });
+    const url = new URL(server.requests[0].url, "http://x");
+    expect(url.searchParams.get("language")).toBe("ta");
+    expect(url.searchParams.has("detect_language")).toBe(false);
+    expect(r.language).toBe("ta");
+    expect(r.segments).toEqual([{ startMs: 0, endMs: 1000, text: "Vanakkam." }]);
+  });
+
+  it("keeps detecting the language and sends no language when none is set", async () => {
+    server = await fakeServer((_req, res) =>
+      json(res, { results: { utterances: [{ start: 0, end: 1, transcript: "Hello." }] } }),
+    );
+    await transcribeDeepgram(await audioInput(1), { apiKey: KEY, baseUrl: server.url });
+    const url = new URL(server.requests[0].url, "http://x");
+    expect(url.searchParams.get("detect_language")).toBe("true");
+    expect(url.searchParams.has("language")).toBe(false);
+  }); 
+
   it("sends diarize=true and attaches speaker labels on utterances and word fallbacks", async () => {
     server = await fakeServer((_req, res) =>
       json(res, {
