@@ -421,6 +421,21 @@ describe("assemblyai", () => {
     expect(r.engine).toBe("assemblyai:universal");
   });
 
+    it("sends language_code instead of language_detection when a language is set", async () => {
+    server = await fakeServer((req, res) => {
+      if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
+      if (req.method === "POST") {
+        return json(res, { id: "t-lang", status: "completed", utterances: [{ text: "Vanakkam.", start: 0, end: 900 }] });
+      }
+      json(res, {}, 404);
+    });
+    const r = await transcribeAssemblyAI(await audioInput(1), { apiKey: KEY, baseUrl: server.url, language: "ta" }, { pollIntervalMs: 5 });
+    const body = JSON.parse(server.requests[1].body.toString());
+    expect(body).toEqual({ audio_url: "u", language_code: "ta" });
+    expect(body).not.toHaveProperty("language_detection");
+    expect(r.language).toBe("ta");
+  });
+
   it("sends speaker_labels when diarize is enabled and keeps speaker on utterances and words", async () => {
     server = await fakeServer((req, res) => {
       if (req.url === "/v2/upload") return json(res, { upload_url: "u" });
